@@ -152,3 +152,13 @@ tr:hover td { background: var(--wash); }
   .exhibit .evidence-slip { background: transparent; border-block-end: 1px solid #cfb099; margin-block: 0; padding-block: 12px; }
   .exhibit .queue .table-scroll { max-height: 520px; }
 }
+
+.release-panel { margin: 0 0 16px; padding: 14px var(--pad) 16px; background: color-mix(in srgb, var(--surface) 88%, #f3e9d9); border: 1px solid var(--line); border-radius: var(--radius); }
+.release-panel[hidden] { display: none; }
+.release-panel .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.release-panel output { font-weight: 700; color: var(--hold-color, #ad4a38); border: 1px solid currentColor; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.release-panel output[data-published="true"] { color: #3f6f4b; }
+.release-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(220px, .8fr) minmax(240px, .7fr); gap: 14px; align-items: start; }
+.release-grid .table-scroll { max-height: 260px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.release-grid .record-fields { margin-top: 0; padding-top: 0; }
+@media (max-width: 980px) { .release-grid { grid-template-columns: 1fr; } }

@@ -111,7 +111,8 @@ def allocate(assessments, attention, policy):
     def priority(order):
         risk=dispatch_pressure(order.assessment.raw.input_values,order.job.estimate)
         band=archive_scale(order.assessment.raw.input_values)
-        return not order.job.rule_hits,-risk,band,order.job.cost,order.job.key
+        double_rule=len(order.job.rule_hits)>=2
+        return not double_rule, not order.job.rule_hits, -risk, band, order.job.cost, order.job.key
     apply_authentication_window(sorted(route,key=priority),desk.approve,desk.wait)
     if len(desk.entries)!=len(route):
         raise ArithmeticError('仍有未处理的候选')
@@ -120,8 +121,18 @@ def allocate(assessments, attention, policy):
     return Plan(tuple(rowlist),policy.capacity,desk.remainder,tuple(sorted(desk.load.items())))
 
 
-def plan_jobs(assessments, attention, capacity, mode='balanced'):
-    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode))
+def plan_jobs(assessments, attention, capacity, mode='balanced',
+              reserve_spot_checks=False, **release_options):
+    plan = allocate(assessments, frozenset(attention), Policy.select(capacity, mode))
+    reserve = reserve_spot_checks or release_options.get('protect_spot_checks', False)
+    if reserve:
+        from ..release_audit.service import protect_shop_check_capacity
+        shops = release_options.get('spot_check_shops',
+                                    release_options.get('reserved_shops'))
+        seats = int(release_options.get('seats_per_shop',
+                                        release_options.get('sample_size', 1)))
+        plan = protect_shop_check_capacity(plan, shops, seats_per_shop=seats)
+    return plan
 
 
 def action_evidence(plan):

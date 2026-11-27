@@ -43,6 +43,27 @@
         <select id="mode"><option value="balanced">分区均衡</option><option value="focus">集中复核</option></select>
         <button type="submit" id="apply" disabled>复算安排</button>
       </form>
+      <section id="release-panel" class="panel release-panel" aria-labelledby="release-panel-title" hidden>
+        <div class="panel-head">
+          <h2 id="release-panel-title">当班放行单退货率抽查</h2>
+          <output id="release-publication" aria-live="polite"></output>
+        </div>
+        <p class="detail-note" id="release-summary"></p>
+        <div class="release-grid">
+          <div>
+            <h3 class="inner-heading">抽签 / 抽查名单</h3>
+            <div id="release-roster" class="table-scroll"></div>
+          </div>
+          <div>
+            <h3 class="inner-heading">缺口核对</h3>
+            <div id="release-gaps" class="table-scroll"></div>
+          </div>
+          <div>
+            <h3 class="inner-heading">发布结果</h3>
+            <div id="release-result"><p class="empty">读取后显示；有缺口或实绩未成熟时，全班估计暂缓发布。</p></div>
+          </div>
+        </div>
+      </section>
       <dl class="kpis" id="kpis" aria-label="本班摘要"></dl>
       <div class="desk-grid">
 <section class="panel presentation" aria-labelledby="visual-title">

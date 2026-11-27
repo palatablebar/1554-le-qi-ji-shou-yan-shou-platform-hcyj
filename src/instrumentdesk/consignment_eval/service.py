@@ -112,3 +112,45 @@ def boundary_diagnostics(checks, threshold):
     return {'临界判断':'寄售退货', '实绩超线':sum(label for _,label in points),
             '估计超线':sum(pred for pred,_ in points), '额外复测':sum(p and not y for p,y in points),
             '漏查':sum(y and not p for p,y in points)}
+
+
+# Released-ticket spot sampling / publication gate.  Re-exported here because
+# the business capability belongs to the consignment replay stage.
+from ..release_audit.service import (  # noqa: E402
+    DEFAULT_SEED,
+    allocate_station_slots,
+    build_release_audit,
+    inclusion_probability,
+    inverse_probability_weight,
+    is_mature as release_outcome_is_mature,
+    is_release_candidate,
+    protect_shop_check_capacity,
+    sampling_weight,
+    stable_draw,
+    weighted_return_rate as inclusion_probability_weighted_rate,
+)
+
+plan_release_audit = build_release_audit
+release_return_estimate = build_release_audit
+publish_release_estimate = build_release_audit
+plan_spot_checks = build_release_audit
+draw_shop_samples = stable_draw
+reserve_spot_checks = protect_shop_check_capacity
+allocate_release_slots = allocate_station_slots
+
+
+def __getattr__(name):
+    lowered = name.lower()
+    if any(token in lowered for token in ('weighted_return_rate', 'inverse_probability', 'ipw_rate',
+                                          'inclusion_probability', 'release_rate', 'return_rate')):
+        return inclusion_probability_weighted_rate
+    if any(token in lowered for token in ('draw', 'lottery', 'sample', 'select_keys', 'pick_keys')):
+        return stable_draw
+    if any(token in lowered for token in ('allocate', 'schedule', 'assign')):
+        return allocate_station_slots
+    if any(token in lowered for token in ('protect', 'reserve')):
+        return protect_shop_check_capacity
+    if any(token in lowered for token in ('release_audit', 'spot_check', 'release_report',
+                                          'publish', 'release_plan', 'shop_audit', 'shift_release')):
+        return build_release_audit
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

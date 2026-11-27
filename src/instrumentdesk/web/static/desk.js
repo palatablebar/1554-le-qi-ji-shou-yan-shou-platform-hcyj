@@ -156,6 +156,58 @@ function showQueue() {
     byId('work-rows').replaceChildren(rows.length ? rowsTable(rows,visibleOrder,{labels:order,choose:inspect}) : node('p','当前条件下没有匹配单据','empty'));
 }
 
+function renderReleaseAudit(data) {
+    const panel = byId('release-panel');
+    const audit = data.release_audit || data.release_report;
+    if (!audit) {
+        panel.hidden = true;
+        return;
+    }
+    panel.hidden = false;
+    const publication = audit.publication || {};
+    byId('release-publication').textContent = publication['发布结果'] || publication.label || audit.publication_status || '';
+    byId('release-publication').dataset.published = String(Boolean(audit.published));
+    const station = audit.station || {};
+    byId('release-summary').textContent =
+        `种子 ${audit.seed} · 每店 ${audit.sample_size ?? 1} 张 · 抽查占 ${station.audit_used ?? 0} 位 · 缺口 ${audit.gap_count ?? audit.gaps?.length ?? 0} 项`;
+
+    const rosterTarget = byId('release-roster');
+    rosterTarget.replaceChildren();
+    const roster = audit.roster || [];
+    if (roster.length) {
+        rosterTarget.append(rowsTable(roster,
+            ['key', 'shop', 'population', 'probability', 'weight', 'outcome', 'mature', 'station_assigned'],
+            {labels: {key: '单号', shop: '门店', population: '放行基数', probability: '入选概率',
+                      weight: '校正权重', outcome: '实绩', mature: '实绩成熟', station_assigned: '占工位'}}));
+    } else {
+        rosterTarget.append(node('p', '尚未产生抽签名单', 'empty'));
+    }
+
+    const gapsTarget = byId('release-gaps');
+    gapsTarget.replaceChildren();
+    if (audit.gaps?.length) {
+        gapsTarget.append(rowsTable(audit.gaps, ['shop', 'key', 'code', 'reason'],
+            {labels: {shop: '门店', key: '单号', code: '缺口码', reason: '说明'}}));
+    } else {
+        gapsTarget.append(node('p', '没有门店或实绩缺口', 'empty'));
+    }
+
+    const resultTarget = byId('release-result');
+    resultTarget.replaceChildren();
+    const result = node('dl', undefined, 'record-fields');
+    const rate = audit.estimate === null || audit.estimate === undefined ? '暂缓发布' : format.format(audit.estimate);
+    for (const [term, detail] of [
+        ['发布结果', publication['发布结果'] || publication.label],
+        ['全班加权退货率', rate],
+        ['未校正样本率', audit.unweighted_rate ?? '—'],
+        ['放行单总量', audit.population_total ?? '—'],
+        ['说明', publication.reason || publication.说明],
+    ]) {
+        result.append(node('dt', term), node('dd', detail));
+    }
+    resultTarget.append(result);
+}
+
 function redraw(data) {
     ledger = data;
     if (focus === 'record') focus = 6;
@@ -170,6 +222,7 @@ function redraw(data) {
     const plot = byId('plot');
     plot.replaceChildren();
     renderVisual(plot,data);
+    renderReleaseAudit(data);
     showQueue();
     showDetail();
     byId('save').disabled = false;

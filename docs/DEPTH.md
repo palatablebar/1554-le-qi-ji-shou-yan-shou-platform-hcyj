@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 门店分组 | 差异定位和外推审查 | `src/instrumentdesk/shop_mix/service.py` | `tests/test_shop_mix.py` |
 | M7 | 二次验收 | 硬规则与额度分配 | `src/instrumentdesk/authentication_window/service.py` | `tests/test_authentication_window.py` |
 | M8 | 品相签记 | 单据及额度证据 | `src/instrumentdesk/condition_note/service.py` | `tests/test_condition_note.py` |
+| M9 | 放行抽查 | 稳定抽签、概率加权与发布闸门 | `src/instrumentdesk/release_audit/service.py` | `tests/test_release_audit.py` |
 
 ## 深度登记
 

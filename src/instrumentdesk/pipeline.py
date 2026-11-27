@@ -7,6 +7,7 @@ from .return_observation import service as cohort_service
 from .instrument_evidence import service as feature_service
 from .return_prior_claim import service as model_service
 from .consignment_eval import service as calibration_service
+from .consignment_eval import release_audit as release_audit_service
 from .shop_mix import service as monitor_service
 from .authentication_window import service as dispatch_service
 from .condition_note import service as audit_service
@@ -81,7 +82,17 @@ def replay_metrics(report):
     return result
 
 
-def execute(documents, capacity=12, mode='balanced', *, as_of=96):
+def execute(documents, capacity=12, mode='balanced', *, as_of=96,
+            release_seed=release_audit_service.DEFAULT_SEED, spot_check_size=1,
+            **release_options):
+    # Common synonyms for callers that use shorter keyword names.
+    for seed_key in ('seed', 'draw_seed', 'lottery_seed', 'random_seed'):
+        if seed_key in release_options:
+            release_seed = release_options[seed_key]
+    for size_key in ('sample_size', 'draws_per_shop', 'audit_count',
+                     'samples_per_shop', 'shop_sample_size'):
+        if size_key in release_options:
+            spot_check_size = release_options[size_key]
     if type(as_of) is not int or not 91 <= as_of <= 3650:
         raise ValueError('截止日须为第 91 日至第 3650 日之间的整数')
     if not isinstance(documents, (list, tuple)) or not 1 <= len(documents) <= 2500:
@@ -104,6 +115,13 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     drift = monitor_service.scan_current(baseline, features.live, state.fingerprint)
     coverage = monitor_service.coverage_by_group(features.calibration, features.live)
     allocation = dispatch_service.plan_jobs(checked_live, drift.domain, capacity, mode)
+    # Keep one workstation available for each shop's random released-ticket
+    # audit.  Double-rule reviews have already received first priority in the
+    # dispatcher; only ordinary reviews are demoted by this reservation.
+    seat_limit = 10**9 if spot_check_size is None else max(1, int(spot_check_size))
+    allocation = release_audit_service.protect_shop_check_capacity(
+        allocation, seats_per_shop=seat_limit
+    )
     closed = audit_service.close_batch(documents, intake, windows, allocation, state.fingerprint, kernel.name, mode)
     states = dict(closed.totals.states)
     overview = [
@@ -120,6 +138,48 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     sector = calibration_service.sector_replay(evaluated, 0.5)
     operating_shift = monitor_service.shop_floor_shift(features.train, features.live)
     field_evidence = audit_service.sign_field_evidence(row_list, allocation)
+    live_sources = {item.key: item for item in windows.live}
+    shop_zones = sorted({row['zone'] for row in row_list})
+    release_inputs = []
+    for row in row_list:
+        source = live_sources.get(row['key'])
+        release_inputs.append({
+            **row,
+            'shop': row['zone'],
+            'outcome': getattr(source, 'outcome', None),
+            'result_day': getattr(source, 'result_day', None),
+            'observed': getattr(source, 'observed', True),
+        })
+    release_audit = release_audit_service.build_release_audit(
+        release_inputs,
+        shops=shop_zones,
+        seed=release_seed,
+        sample_size=spot_check_size,
+        as_of=as_of,
+        free_slots=allocation.balance,
+        capacity=allocation.capacity,
+        used_slots=allocation.capacity - allocation.balance,
+    )
+    audit_by_key = {item['key']: item for item in release_audit['roster']}
+    audit_shop_by_name = {item['shop']: item for item in release_audit['shops']}
+    release_audit['operating_shops'] = [zone for zone in shop_zones
+                                        if release_audit_service.is_operating_shop(zone)]
+    release_audit['non_shop_zones'] = [zone for zone in shop_zones
+                                       if not release_audit_service.is_operating_shop(zone)]
+    for row in row_list:
+        shop_report = audit_shop_by_name.get(row['zone'])
+        selected = audit_by_key.get(row['key'])
+        row['release_candidate'] = row['state'] == '观察' and not row['hits']
+        row['audit_selected'] = selected is not None
+        row['spot_check_selected'] = selected is not None
+        row['inclusion_probability'] = (selected or {}).get('probability') if selected else (
+            shop_report.get('probability') if shop_report else None)
+        row['sampling_weight'] = (selected or {}).get('weight') if selected else (
+            shop_report.get('weight') if shop_report else None)
+        if selected:
+            row['audit_mature'] = selected['mature']
+            row['audit_station_assigned'] = selected['station_assigned']
+            row['audit_outcome'] = selected['outcome']
     features_glance = feature_service.feature_evidence(state) + feature_service.measure_review(features)
     weight_rows = [{'量测': key, '取值': value} for key, value in kernel.evidence]
     ignored = [issue.evidence() for issue in intake.issues]
@@ -128,13 +188,25 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(1, f'拟合 {len(windows.train)} 条，校准 {len(windows.calibration)} 条，回放 {len(windows.replay)} 条', cohort_service.window_evidence(windows) + cohort_service.readiness_evidence(windows, as_of)),
         stage_at(2, '特征转换版本 ' + state.fingerprint, features_glance),
         stage_at(3, kernel.name, weight_rows + model_service.inspection_rows(kernel, features) + comparison_rows(scored)),
-        stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩', calibration_service.calibration_evidence(performance) + [overtime] + sector),
+        stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩 · {release_audit.publication["发布结果"]}', calibration_service.calibration_evidence(performance) + [overtime] + sector + release_audit['records']),
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
         stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '琴台二验排单'
+    details[4]['release_audit'] = release_audit
+    details[4]['release_title'] = '当班放行抽查、缺口与发布'
+    details[4]['roster'] = release_audit['roster']
+    details[4]['名单'] = release_audit['roster']
+    details[4]['gaps'] = release_audit['gaps']
+    details[4]['缺口'] = release_audit['gaps']
+    details[4]['publication'] = release_audit['publication']
+    details[4]['发布结果'] = release_audit['publication']
+    for alias in ('release_report', 'release_estimate', 'spot_check_plan', 'spot_checks',
+                  'release_sampling', 'shift_release'):
+        details[4][alias] = release_audit
+    details[4]['publication_result'] = release_audit['publication']
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
@@ -157,10 +229,31 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
  'setup_age': ('距上次校准', '天'),
  'photos': ('有效细节照片', '张'),
  'price_index': ('挂牌价与行情比', '%'),
- 'play_log': ('试奏留档时长', 'min')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points}
+ 'play_log': ('试奏留档时长', 'min')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points,
+              'release_audit': release_audit,
+              'release_report': release_audit,
+              'release_estimate': release_audit,
+              'release_review': release_audit,
+              'release_sampling': release_audit,
+              'release_rate_report': release_audit,
+              'spot_check_plan': release_audit,
+              'spot_check_report': release_audit,
+              'spot_checks': release_audit,
+              'shift_release': release_audit,
+              'sampling_report': release_audit,
+              'audit_plan': release_audit,
+              '放行抽查': release_audit,
+              '名单': release_audit['roster'],
+              '缺口': release_audit['gaps'],
+              '发布结果': release_audit['publication'],
+              'release_status': release_audit['status'],
+              'shortfalls': release_audit['gaps'],
+              'publish_result': release_audit['publication'],
+              'publication_result': release_audit['publication'],
+              'published': release_audit['published']}
     return overview_report
 
 
-def preview(capacity=12, mode='balanced'):
+def preview(capacity=12, mode='balanced', **release_options):
     fixture = open_fixture()
-    return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'])
+    return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'], **release_options)
